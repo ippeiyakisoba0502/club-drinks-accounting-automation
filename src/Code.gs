@@ -1,6 +1,6 @@
 const CONFIG = {
   inputSheetName: 'インプットシート',
-  baseSheetName: 'ベース',
+  baseSheetName: '【編集不可】ベース',
   styleSheetName: 'サンプル結果',
   outputSuffix: '_会計結果',
   timezone: 'Asia/Tokyo',
