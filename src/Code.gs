@@ -91,7 +91,8 @@ function loadEventData_(event) {
 function buildOutputSheet_(sheet, members, eventData, styleSheet) {
   const eventCount = eventData.length;
   const desiredCols = 1 + eventCount * 2 + 5;
-  const desiredRows = Math.max(CONFIG.outputMemberStartRow + members.length - 1, styleSheet.getMaxRows());
+  const finalCashbackRow = CONFIG.outputMemberStartRow + members.length + 7;
+  const desiredRows = Math.max(finalCashbackRow, styleSheet.getMaxRows());
   resizeSheet_(sheet, desiredRows, desiredCols);
   applyTemplateUi_(styleSheet, sheet, desiredRows, desiredCols);
 
@@ -134,7 +135,7 @@ function buildOutputSheet_(sheet, members, eventData, styleSheet) {
     '×500',
     'サークル\n支払数\n(全8回)',
     '×2000\n(参加費)',
-    '合計\n参加費合計と友人数×500円'
+    'CB合計'
   ]]);
 
   const formulas = [];
@@ -161,8 +162,43 @@ function buildOutputSheet_(sheet, members, eventData, styleSheet) {
     ]);
   }
   sheet.getRange(CONFIG.outputMemberStartRow, summaryCol, members.length, 5).setFormulas(formulas);
+  buildCashbackBreakdown_(sheet, summaryCol, members.length);
 
   sheet.getRange(8, 1, 1, desiredCols).setWrap(true).setHorizontalAlignment('center').setVerticalAlignment('middle');
+}
+
+function buildCashbackBreakdown_(sheet, summaryCol, memberCount) {
+  const memberEndRow = CONFIG.outputMemberStartRow + memberCount - 1;
+  const totalRow = memberEndRow + 1;
+  const headerRow = totalRow + 2;
+  const firstDenominationRow = headerRow + 1;
+  const finalRow = firstDenominationRow + 4;
+  const cbTotalCol = summaryCol + 4;
+  const yenCol = summaryCol + 2;
+  const countCol = summaryCol + 3;
+  const subtotalCol = summaryCol + 4;
+  const cbTotalLetter = columnLetter_(cbTotalCol);
+  const countLetter = columnLetter_(countCol);
+
+  sheet.getRange(totalRow, subtotalCol - 1).setValue('合計→');
+  sheet.getRange(totalRow, subtotalCol).setFormula('=SUM(' + cbTotalLetter + CONFIG.outputMemberStartRow + ':' + cbTotalLetter + memberEndRow + ')');
+  sheet.getRange(headerRow, yenCol, 1, 3).setValues([['円', '枚', '小計']]);
+  sheet.getRange(firstDenominationRow, yenCol, 4, 1).setValues([['500円'], ['1000円'], ['5000円'], ['10000円']]);
+
+  const amountRange = '$' + cbTotalLetter + '$' + CONFIG.outputMemberStartRow + ':$' + cbTotalLetter + '$' + memberEndRow;
+  const countFormulas = [
+    '=SUM(ARRAYFORMULA(QUOTIENT(MOD(' + amountRange + ',1000),500)))',
+    '=SUM(ARRAYFORMULA(QUOTIENT(MOD(' + amountRange + ',5000),1000)))',
+    '=SUM(ARRAYFORMULA(QUOTIENT(MOD(' + amountRange + ',10000),5000)))',
+    '=SUM(ARRAYFORMULA(QUOTIENT(' + amountRange + ',10000)))'
+  ];
+  sheet.getRange(firstDenominationRow, countCol, 4, 1).setFormulas(countFormulas.map(formula => [formula]));
+
+  const denominationValues = [500, 1000, 5000, 10000];
+  const subtotalFormulas = denominationValues.map((amount, index) => ['=' + countLetter + (firstDenominationRow + index) + '*' + amount]);
+  sheet.getRange(firstDenominationRow, subtotalCol, 4, 1).setFormulas(subtotalFormulas);
+  sheet.getRange(finalRow, subtotalCol - 1).setValue('合計→');
+  sheet.getRange(finalRow, subtotalCol).setFormula('=SUM(' + columnLetter_(subtotalCol) + firstDenominationRow + ':' + columnLetter_(subtotalCol) + (firstDenominationRow + 3) + ')');
 }
 
 function applyTemplateUi_(templateSheet, outputSheet, desiredRows, desiredCols) {
