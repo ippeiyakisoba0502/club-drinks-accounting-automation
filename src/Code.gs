@@ -33,6 +33,7 @@ function generateAccountingResults() {
     Utilities.formatDate(new Date(), CONFIG.timezone, 'yyyyMMdd') + CONFIG.outputSuffix
   );
   const outputSheet = baseSheet.copyTo(ss).setName(outputName);
+  clearSheetTabColor_(outputSheet);
   ss.setActiveSheet(outputSheet);
 
   const eventData = events.map(loadEventData_);
@@ -207,6 +208,14 @@ function applyCashbackBreakdownUi_(templateSheet, outputSheet, startCol, endCol,
   if (!templateHasCashbackUi) return;
   templateSheet.getRange(38, 6, 8, 3)
     .copyFormatToRange(outputSheet, startCol, endCol, startRow, endRow);
+}
+
+function clearSheetTabColor_(sheet) {
+  try {
+    sheet.setTabColor(null);
+  } catch (error) {
+    sheet.setTabColor('#ffffff');
+  }
 }
 
 function applyTemplateUi_(templateSheet, outputSheet, desiredRows, desiredCols, eventCount) {
