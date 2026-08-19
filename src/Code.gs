@@ -94,7 +94,7 @@ function buildOutputSheet_(sheet, members, eventData, styleSheet) {
   const finalCashbackRow = CONFIG.outputMemberStartRow + members.length + 7;
   const desiredRows = Math.max(finalCashbackRow, styleSheet.getMaxRows());
   resizeSheet_(sheet, desiredRows, desiredCols);
-  applyTemplateUi_(styleSheet, sheet, desiredRows, desiredCols);
+  applyTemplateUi_(styleSheet, sheet, desiredRows, desiredCols, eventCount);
 
   const lastCol = sheet.getMaxColumns();
   const lastRow = sheet.getMaxRows();
@@ -209,16 +209,30 @@ function applyCashbackBreakdownUi_(templateSheet, outputSheet, startCol, endCol,
     .copyFormatToRange(outputSheet, startCol, endCol, startRow, endRow);
 }
 
-function applyTemplateUi_(templateSheet, outputSheet, desiredRows, desiredCols) {
+function applyTemplateUi_(templateSheet, outputSheet, desiredRows, desiredCols, eventCount) {
   const copyRows = Math.min(templateSheet.getMaxRows(), desiredRows);
-  const copyCols = Math.min(templateSheet.getMaxColumns(), desiredCols);
-  templateSheet.getRange(1, 1, copyRows, copyCols)
-    .copyFormatToRange(outputSheet, 1, copyCols, 1, copyRows);
+  const summaryCol = 2 + eventCount * 2;
 
-  for (let col = 1; col <= desiredCols; col++) {
-    const templateCol = Math.min(col, templateSheet.getMaxColumns());
-    outputSheet.setColumnWidth(col, templateSheet.getColumnWidth(templateCol));
+  templateSheet.getRange(1, 1, copyRows, 1)
+    .copyFormatToRange(outputSheet, 1, 1, 1, copyRows);
+  outputSheet.setColumnWidth(1, templateSheet.getColumnWidth(1));
+
+  for (let eventIndex = 0; eventIndex < eventCount; eventIndex++) {
+    const eventCol = 2 + eventIndex * 2;
+    templateSheet.getRange(1, 2, copyRows, 2)
+      .copyFormatToRange(outputSheet, eventCol, eventCol + 1, 1, copyRows);
+    outputSheet.setColumnWidth(eventCol, templateSheet.getColumnWidth(2));
+    outputSheet.setColumnWidth(eventCol + 1, templateSheet.getColumnWidth(3));
   }
+
+  if (templateSheet.getMaxColumns() >= 8) {
+    templateSheet.getRange(1, 4, copyRows, 5)
+      .copyFormatToRange(outputSheet, summaryCol, summaryCol + 4, 1, copyRows);
+    for (let offset = 0; offset < 5; offset++) {
+      outputSheet.setColumnWidth(summaryCol + offset, templateSheet.getColumnWidth(4 + offset));
+    }
+  }
+
   for (let row = 1; row <= desiredRows; row++) {
     const templateRow = Math.min(row, templateSheet.getMaxRows());
     outputSheet.setRowHeight(row, templateSheet.getRowHeight(templateRow));
