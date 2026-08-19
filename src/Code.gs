@@ -1,6 +1,7 @@
 const CONFIG = {
   inputSheetName: 'インプットシート',
   baseSheetName: 'ベース',
+  styleSheetName: 'サンプル結果',
   outputSuffix: '_会計結果',
   timezone: 'Asia/Tokyo',
   memberStartRow: 5,
@@ -20,6 +21,7 @@ function generateAccountingResults() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const inputSheet = mustGetSheet_(ss, CONFIG.inputSheetName);
   const baseSheet = mustGetSheet_(ss, CONFIG.baseSheetName);
+  const styleSheet = ss.getSheetByName(CONFIG.styleSheetName) || baseSheet;
 
   const members = readMembers_(inputSheet);
   const events = readEvents_(inputSheet);
@@ -34,7 +36,7 @@ function generateAccountingResults() {
   ss.setActiveSheet(outputSheet);
 
   const eventData = events.map(loadEventData_);
-  buildOutputSheet_(outputSheet, members, eventData);
+  buildOutputSheet_(outputSheet, members, eventData, styleSheet);
 
   SpreadsheetApp.getUi().alert('会計結果シートを作成しました: ' + outputName);
 }
@@ -86,11 +88,12 @@ function loadEventData_(event) {
   };
 }
 
-function buildOutputSheet_(sheet, members, eventData) {
+function buildOutputSheet_(sheet, members, eventData, styleSheet) {
   const eventCount = eventData.length;
   const desiredCols = 1 + eventCount * 2 + 5;
-  const desiredRows = Math.max(CONFIG.outputMemberStartRow + members.length - 1, 40);
+  const desiredRows = Math.max(CONFIG.outputMemberStartRow + members.length - 1, styleSheet.getMaxRows());
   resizeSheet_(sheet, desiredRows, desiredCols);
+  applyTemplateUi_(styleSheet, sheet, desiredRows, desiredCols);
 
   const lastCol = sheet.getMaxColumns();
   const lastRow = sheet.getMaxRows();
@@ -159,11 +162,25 @@ function buildOutputSheet_(sheet, members, eventData) {
   }
   sheet.getRange(CONFIG.outputMemberStartRow, summaryCol, members.length, 5).setFormulas(formulas);
 
-  sheet.getRange(1, 1, 6, desiredCols).setVerticalAlignment('middle');
   sheet.getRange(8, 1, 1, desiredCols).setWrap(true).setHorizontalAlignment('center').setVerticalAlignment('middle');
-  sheet.getRange(1, 1, desiredRows, desiredCols).setBorder(true, true, true, true, true, true);
-  sheet.setFrozenRows(8);
-  sheet.setFrozenColumns(1);
+}
+
+function applyTemplateUi_(templateSheet, outputSheet, desiredRows, desiredCols) {
+  const copyRows = Math.min(templateSheet.getMaxRows(), desiredRows);
+  const copyCols = Math.min(templateSheet.getMaxColumns(), desiredCols);
+  templateSheet.getRange(1, 1, copyRows, copyCols)
+    .copyFormatToRange(outputSheet, 1, copyCols, 1, copyRows);
+
+  for (let col = 1; col <= desiredCols; col++) {
+    const templateCol = Math.min(col, templateSheet.getMaxColumns());
+    outputSheet.setColumnWidth(col, templateSheet.getColumnWidth(templateCol));
+  }
+  for (let row = 1; row <= desiredRows; row++) {
+    const templateRow = Math.min(row, templateSheet.getMaxRows());
+    outputSheet.setRowHeight(row, templateSheet.getRowHeight(templateRow));
+  }
+  outputSheet.setFrozenRows(templateSheet.getFrozenRows());
+  outputSheet.setFrozenColumns(templateSheet.getFrozenColumns());
 }
 
 function readAttendanceByMember_(memberSheet) {
