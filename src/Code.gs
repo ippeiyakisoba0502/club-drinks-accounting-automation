@@ -38,6 +38,7 @@ function generateAccountingResults() {
 
   const eventData = events.map(loadEventData_);
   buildOutputSheet_(outputSheet, members, eventData, styleSheet);
+  assertOutputMembersMatchInput_(outputSheet, members);
 
   SpreadsheetApp.getUi().alert('会計結果シートを作成しました: ' + outputName);
 }
@@ -66,6 +67,19 @@ function readEvents_(inputSheet) {
     .filter(event => event.date && event.url)
     .map(event => ({ ...event, spreadsheetId: extractSpreadsheetId_(event.url) }))
     .filter(event => event.spreadsheetId);
+}
+
+function assertOutputMembersMatchInput_(outputSheet, members) {
+  const outputNames = outputSheet
+    .getRange(CONFIG.outputMemberStartRow, 1, members.length, 1)
+    .getValues()
+    .map(row => String(row[0] || '').trim());
+  const expectedNames = members.map(member => member.name);
+  const matches = expectedNames.length === outputNames.length &&
+    expectedNames.every((name, index) => name === outputNames[index]);
+  if (!matches) {
+    throw new Error('出力シートのメンバー一覧がインプットシートと一致していません。');
+  }
 }
 
 function loadEventData_(event) {
