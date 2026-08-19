@@ -162,12 +162,12 @@ function buildOutputSheet_(sheet, members, eventData, styleSheet) {
     ]);
   }
   sheet.getRange(CONFIG.outputMemberStartRow, summaryCol, members.length, 5).setFormulas(formulas);
-  buildCashbackBreakdown_(sheet, summaryCol, members.length);
+  buildCashbackBreakdown_(sheet, summaryCol, members.length, styleSheet);
 
   sheet.getRange(8, 1, 1, desiredCols).setWrap(true).setHorizontalAlignment('center').setVerticalAlignment('middle');
 }
 
-function buildCashbackBreakdown_(sheet, summaryCol, memberCount) {
+function buildCashbackBreakdown_(sheet, summaryCol, memberCount, styleSheet) {
   const memberEndRow = CONFIG.outputMemberStartRow + memberCount - 1;
   const totalRow = memberEndRow + 1;
   const headerRow = totalRow + 2;
@@ -199,6 +199,14 @@ function buildCashbackBreakdown_(sheet, summaryCol, memberCount) {
   sheet.getRange(firstDenominationRow, subtotalCol, 4, 1).setFormulas(subtotalFormulas);
   sheet.getRange(finalRow, subtotalCol - 1).setValue('合計→');
   sheet.getRange(finalRow, subtotalCol).setFormula('=SUM(' + columnLetter_(subtotalCol) + firstDenominationRow + ':' + columnLetter_(subtotalCol) + (firstDenominationRow + 3) + ')');
+  applyCashbackBreakdownUi_(styleSheet, sheet, yenCol, subtotalCol, totalRow, finalRow);
+}
+
+function applyCashbackBreakdownUi_(templateSheet, outputSheet, startCol, endCol, startRow, endRow) {
+  const templateHasCashbackUi = templateSheet.getMaxRows() >= 45 && templateSheet.getMaxColumns() >= 8;
+  if (!templateHasCashbackUi) return;
+  templateSheet.getRange(38, 6, 8, 3)
+    .copyFormatToRange(outputSheet, startCol, endCol, startRow, endRow);
 }
 
 function applyTemplateUi_(templateSheet, outputSheet, desiredRows, desiredCols) {
