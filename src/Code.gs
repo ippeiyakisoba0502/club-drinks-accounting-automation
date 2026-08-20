@@ -5,15 +5,16 @@ const CONFIG = {
   outputSuffix: '_会計結果',
   timezone: 'Asia/Tokyo',
   memberStartRow: 5,
-  outputMemberStartRow: 9,
+  outputHeaderRow: 9,
+  outputMemberStartRow: 10,
   maxImportRows: 1000,
   memberSheetNames: ['メンバー受付・損益計算', 'メンバー受付・損益計算_backup']
 };
 
 function onOpen() {
   SpreadsheetApp.getUi()
-    .createMenu('会計自動化')
-    .addItem('会計結果を生成', 'generateAccountingResults')
+    .createMenu('会計サマリ作成')
+    .addItem('実行', 'generateAccountingResults')
     .addToUi();
 }
 
@@ -61,9 +62,14 @@ function readMembers_(inputSheet) {
 function readEvents_(inputSheet) {
   const lastRow = inputSheet.getLastRow();
   if (lastRow < CONFIG.memberStartRow) return [];
-  const values = inputSheet.getRange(CONFIG.memberStartRow, 5, lastRow - CONFIG.memberStartRow + 1, 2).getValues();
+  const values = inputSheet.getRange(CONFIG.memberStartRow, 5, lastRow - CONFIG.memberStartRow + 1, 3).getValues();
   return values
-    .map(row => ({ date: normalizeDate_(row[0]), url: String(row[1] || '').trim() }))
+    .map((row, index) => ({
+      rowNumber: CONFIG.memberStartRow + index,
+      date: normalizeDate_(row[0]),
+      url: String(row[1] || '').trim(),
+      participationFee: numberOrNull_(row[2])
+    }))
     .filter(event => event.date && event.url)
     .map(event => ({ ...event, spreadsheetId: extractSpreadsheetId_(event.url) }))
     .filter(event => event.spreadsheetId);
@@ -92,10 +98,16 @@ function loadEventData_(event) {
     sourceSs.getSheets().find(sheet => /友達記入$/.test(sheet.getName()));
   if (!friendSheet) throw new Error(sourceSs.getName() + ' に友達記入シートがありません。');
 
+  const participationFee = event.participationFee !== null
+    ? event.participationFee
+    : numberOrNull_(memberSheet.getRange('K24').getValue());
+  if (participationFee === null) throw new Error(sourceSs.getName() + ' の参加費が取得できません。');
+
   return {
     date: event.date,
     spreadsheetId: event.spreadsheetId,
     sourceName: sourceSs.getName(),
+    participationFee,
     attendanceByMember: readAttendanceByMember_(memberSheet),
     friendsByMember: readFriendsByMember_(friendSheet),
     actualIn: numberOrZero_(memberSheet.getRange('K27').getValue()),
@@ -115,8 +127,8 @@ function buildOutputSheet_(sheet, members, eventData, styleSheet) {
   const lastRow = sheet.getMaxRows();
   sheet.getRange(1, 1, lastRow, lastCol).clearContent().clearDataValidations();
 
-  sheet.getRange('A1:A6').setValues([['開催日'], ['メンバー数'], ['友人数'], ['IN'], ['OUT'], ['CF']]);
-  sheet.getRange('A8').setValue('メンバー');
+  sheet.getRange('A1:A7').setValues([['開催日'], ['メンバー数'], ['友人数'], ['参加費'], ['IN'], ['OUT'], ['CF']]);
+  sheet.getRange(CONFIG.outputHeaderRow, 1).setValue('メンバー');
   sheet.getRange(CONFIG.outputMemberStartRow, 1, members.length, 1).setValues(members.map(member => [member.name]));
 
   eventData.forEach((event, index) => {
@@ -132,11 +144,12 @@ function buildOutputSheet_(sheet, members, eventData, styleSheet) {
     sheet.getRange(1, col).setValue(dateLabel);
     sheet.getRange(2, col).setFormula('=COUNTIF(' + attendanceCol + CONFIG.outputMemberStartRow + ':' + attendanceCol + (CONFIG.outputMemberStartRow + members.length - 1) + ',TRUE)');
     sheet.getRange(3, col).setFormula('=SUM(' + friendCol + CONFIG.outputMemberStartRow + ':' + friendCol + (CONFIG.outputMemberStartRow + members.length - 1) + ')');
-    sheet.getRange(4, col).setValue(event.actualIn);
-    sheet.getRange(5, col).setValue(event.actualOut);
-    sheet.getRange(6, col).setFormula('=' + attendanceCol + '4-' + attendanceCol + '5');
-    sheet.getRange(6, col + 1).setFormula('=IF(' + attendanceCol + '6>=0,"黒","赤")');
-    sheet.getRange(8, col, 1, 2).setValues([['メンバー\n参加有無', '友人人数']]);
+    sheet.getRange(4, col).setValue(event.participationFee);
+    sheet.getRange(5, col).setValue(event.actualIn);
+    sheet.getRange(6, col).setValue(event.actualOut);
+    sheet.getRange(7, col).setFormula('=' + attendanceCol + '5-' + attendanceCol + '6');
+    sheet.getRange(7, col + 1).setFormula('=IF(' + attendanceCol + '7>=0,"黒","赤")');
+    sheet.getRange(CONFIG.outputHeaderRow, col, 1, 2).setValues([['メンバー\n参加有無', '友人人数']]);
     sheet.getRange(CONFIG.outputMemberStartRow, col, members.length, 2).setValues(eventValues);
 
     const checkboxRange = sheet.getRange(CONFIG.outputMemberStartRow, col, members.length, 1);
@@ -145,11 +158,11 @@ function buildOutputSheet_(sheet, members, eventData, styleSheet) {
   });
 
   const summaryCol = 2 + eventCount * 2;
-  sheet.getRange(8, summaryCol, 1, 5).setValues([[
+  sheet.getRange(CONFIG.outputHeaderRow, summaryCol, 1, 5).setValues([[
     '友人合計',
     '×500',
-    'サークル\n支払数\n(全8回)',
-    '×2000\n(参加費)',
+    '参加費支払\n回数合計',
+    '×各参加費',
     'CB合計'
   ]]);
 
@@ -158,28 +171,64 @@ function buildOutputSheet_(sheet, members, eventData, styleSheet) {
     const row = CONFIG.outputMemberStartRow + i;
     const friendRefs = [];
     const attendanceRefs = [];
+    const friendCashbackParts = [];
+    const participationFeeParts = [];
     for (let eventIndex = 0; eventIndex < eventCount; eventIndex++) {
       const col = 2 + eventIndex * 2;
-      attendanceRefs.push(columnLetter_(col) + row);
-      friendRefs.push(columnLetter_(col + 1) + row);
+      const attendanceRef = columnLetter_(col) + row;
+      const friendRef = columnLetter_(col + 1) + row;
+      const profitRef = columnLetter_(col + 1) + '$7';
+      const feeRef = columnLetter_(col) + '$4';
+      attendanceRefs.push('N(AND(' + attendanceRef + '=TRUE,' + profitRef + '="黒"))');
+      friendRefs.push(friendRef);
+      friendCashbackParts.push('IF(' + profitRef + '="黒",' + friendRef + '*500,0)');
+      participationFeeParts.push('IF(AND(' + attendanceRef + '=TRUE,' + profitRef + '="黒"),' + feeRef + ',0)');
     }
-    const friendTotalCol = columnLetter_(summaryCol);
     const x500Col = columnLetter_(summaryCol + 1);
-    const circleCountCol = columnLetter_(summaryCol + 2);
-    const x2000Col = columnLetter_(summaryCol + 3);
+    const participationFeeCol = columnLetter_(summaryCol + 3);
     const cbFormula = 'IFERROR(VLOOKUP($A' + row + ',\'' + CONFIG.inputSheetName + '\'!$B$5:$C$1000,2,FALSE),FALSE)';
     formulas.push([
       '=SUM(' + friendRefs.join(',') + ')',
-      '=IF(' + cbFormula + ',' + friendTotalCol + row + '*500,0)',
-      '=' + attendanceRefs.map(ref => 'N(' + ref + ')').join('+'),
-      '=IF(' + cbFormula + ',' + circleCountCol + row + '*2000,0)',
-      '=' + x500Col + row + '+' + x2000Col + row
+      '=IF(' + cbFormula + ',SUM(' + friendCashbackParts.join(',') + '),0)',
+      '=' + attendanceRefs.join('+'),
+      '=IF(' + cbFormula + ',SUM(' + participationFeeParts.join(',') + '),0)',
+      '=' + x500Col + row + '+' + participationFeeCol + row
     ]);
   }
   sheet.getRange(CONFIG.outputMemberStartRow, summaryCol, members.length, 5).setFormulas(formulas);
   buildCashbackBreakdown_(sheet, summaryCol, members.length, styleSheet);
 
-  sheet.getRange(8, 1, 1, desiredCols).setWrap(true).setHorizontalAlignment('center').setVerticalAlignment('middle');
+  sheet.getRange(CONFIG.outputHeaderRow, 1, 1, desiredCols).setWrap(true).setHorizontalAlignment('center').setVerticalAlignment('middle');
+  applyProfitColorFormatting_(sheet, eventCount);
+}
+
+function applyProfitColorFormatting_(sheet, eventCount) {
+  const cfRanges = [];
+  const markerRanges = [];
+  for (let eventIndex = 0; eventIndex < eventCount; eventIndex++) {
+    const col = 2 + eventIndex * 2;
+    cfRanges.push(sheet.getRange(7, col));
+    markerRanges.push(sheet.getRange(7, col + 1));
+  }
+
+  cfRanges.concat(markerRanges).forEach(range => range.setFontColor('#000000'));
+
+  const rules = sheet.getConditionalFormatRules();
+  rules.push(
+    SpreadsheetApp.newConditionalFormatRule()
+      .whenNumberLessThan(0)
+      .setFontColor('#cc0000')
+      .setRanges(cfRanges)
+      .build()
+  );
+  rules.push(
+    SpreadsheetApp.newConditionalFormatRule()
+      .whenTextEqualTo('赤')
+      .setFontColor('#cc0000')
+      .setRanges(markerRanges)
+      .build()
+  );
+  sheet.setConditionalFormatRules(rules);
 }
 
 function buildCashbackBreakdown_(sheet, summaryCol, memberCount, styleSheet) {
@@ -189,9 +238,9 @@ function buildCashbackBreakdown_(sheet, summaryCol, memberCount, styleSheet) {
   const firstDenominationRow = headerRow + 1;
   const finalRow = firstDenominationRow + 4;
   const cbTotalCol = summaryCol + 4;
-  const yenCol = summaryCol + 2;
-  const countCol = summaryCol + 3;
-  const subtotalCol = summaryCol + 4;
+  const yenCol = cbTotalCol - 2;
+  const countCol = cbTotalCol - 1;
+  const subtotalCol = cbTotalCol;
   const cbTotalLetter = columnLetter_(cbTotalCol);
   const countLetter = columnLetter_(countCol);
 
@@ -215,12 +264,18 @@ function buildCashbackBreakdown_(sheet, summaryCol, memberCount, styleSheet) {
   sheet.getRange(finalRow, subtotalCol - 1).setValue('合計→');
   sheet.getRange(finalRow, subtotalCol).setFormula('=SUM(' + columnLetter_(subtotalCol) + firstDenominationRow + ':' + columnLetter_(subtotalCol) + (firstDenominationRow + 3) + ')');
   applyCashbackBreakdownUi_(styleSheet, sheet, yenCol, subtotalCol, totalRow, finalRow);
+  sheet.getRange(firstDenominationRow, subtotalCol, 4, 1).setNumberFormat('#,##0');
+  sheet.getRange(finalRow, subtotalCol).setNumberFormat('#,##0');
 }
 
 function applyCashbackBreakdownUi_(templateSheet, outputSheet, startCol, endCol, startRow, endRow) {
-  const templateHasCashbackUi = templateSheet.getMaxRows() >= 45 && templateSheet.getMaxColumns() >= 8;
+  const templateHasCashbackUi = templateSheet.getMaxRows() >= 46 && templateSheet.getMaxColumns() >= 8;
   if (!templateHasCashbackUi) return;
-  templateSheet.getRange(38, 6, 8, 3)
+  if (startCol > 2) {
+    templateSheet.getRange(39, 4, 8, 2)
+      .copyFormatToRange(outputSheet, startCol - 2, startCol - 1, startRow, endRow);
+  }
+  templateSheet.getRange(39, 6, 8, 3)
     .copyFormatToRange(outputSheet, startCol, endCol, startRow, endRow);
 }
 
@@ -334,9 +389,19 @@ function normalizeDate_(value) {
 }
 
 function numberOrZero_(value) {
-  if (typeof value === 'number') return value;
-  const parsed = Number(String(value || '').replace(/[^0-9.-]/g, ''));
-  return isNaN(parsed) ? 0 : parsed;
+  const parsed = parseNumber_(value);
+  return parsed === null ? 0 : parsed;
+}
+
+function numberOrNull_(value) {
+  return parseNumber_(value);
+}
+
+function parseNumber_(value) {
+  if (typeof value === 'number' && !isNaN(value)) return value;
+  if (value === null || value === undefined || value === '') return null;
+  const parsed = Number(String(value).replace(/[^0-9.-]/g, ''));
+  return isNaN(parsed) ? null : parsed;
 }
 
 function columnLetter_(columnNumber) {
